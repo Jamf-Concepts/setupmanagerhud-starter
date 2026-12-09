@@ -28,7 +28,7 @@ The deploy script applies migrations with the binding name:
 npx wrangler d1 migrations apply DB --remote
 ```
 
-During Deploy Button setup, Cloudflare may ask for `WEBHOOK_TOKEN`. Enter a long random value, save it somewhere secure, and use that exact same value in Setup Manager. Do not leave it blank. After deployment, verify the Worker has a D1 binding named `DB` and that `WEBHOOK_TOKEN` is set before sending real Setup Manager webhooks.
+During Deploy Button setup, Cloudflare asks for `WEBHOOK_TOKEN`, `CF_ACCESS_AUD`, and `CF_ACCESS_TEAM_DOMAIN` (see [Cloudflare Access values](#cloudflare-access-values-required-for-the-dashboard)). For `WEBHOOK_TOKEN`, enter a long random value, save it somewhere secure, and use that exact same value in Setup Manager. Do not leave it blank. After deployment, verify the Worker has a D1 binding named `DB` and that `WEBHOOK_TOKEN` is set before sending real Setup Manager webhooks.
 
 Only use the manual D1 steps below if your health check shows D1 as missing,
 not configured, or in error.
@@ -133,16 +133,26 @@ npx wrangler secret delete WEBHOOK_TOKEN
 
 See [Security](security.md) for complete webhook token setup instructions.
 
-### Variables (via wrangler.toml)
+### Cloudflare Access values (required for the dashboard)
 
-Non-sensitive configuration stored in `wrangler.toml`.
+| Name | Purpose | Default |
+|------|---------|---------|
+| `CF_ACCESS_AUD` | Application Audience (AUD) Tag of your Cloudflare Access application | (not set: dashboard returns `503`) |
+| `CF_ACCESS_TEAM_DOMAIN` | Zero Trust team domain, for example `your-team.cloudflareaccess.com` | (not set: dashboard returns `503`) |
 
-| Variable | Purpose | Default |
-|----------|---------|---------|
-| `CF_ACCESS_AUD` | Cloudflare Access audience tag | (not set) |
-| `CF_ACCESS_TEAM_DOMAIN` | Cloudflare Access team domain | (not set) |
-| `APP_TITLE` | Custom dashboard title | `Setup Manager HUD` |
-| `LOGO_URL` | Custom logo URL | (not set) |
+> [!IMPORTANT]
+> Since `@motionbug/setupmanagerhud-core` 2.0.0, the dashboard, `/api/*`
+> (including `/api/health`), and `/ws` return
+> `503 Dashboard access is not configured` until **both** values are set. With
+> both set, every dashboard request must carry a valid Cloudflare Access JWT.
+> `/webhook` is not affected; it needs an Access Bypass policy and is protected
+> by `WEBHOOK_TOKEN`.
+
+The Deploy Button prompts for both values (they are listed in
+`.dev.vars.example`) and stores them as Worker secrets. For existing
+deployments, add them as **Secret** type in the Worker's **Settings -> Variables
+and Secrets**, run `npx wrangler secret put CF_ACCESS_AUD` /
+`npx wrangler secret put CF_ACCESS_TEAM_DOMAIN`, or commit them as `[vars]`:
 
 ```toml
 [vars]
@@ -150,10 +160,28 @@ CF_ACCESS_AUD = "your-audience-tag"
 CF_ACCESS_TEAM_DOMAIN = "your-team.cloudflareaccess.com"
 ```
 
-> [!IMPORTANT]
-> If `CF_ACCESS_AUD` and `CF_ACCESS_TEAM_DOMAIN` are not set, the Worker skips JWT validation. The dashboard works but doesn't verify that requests came through Cloudflare Access.
+Use one method per name; Wrangler rejects a name that is both a secret and a
+var. See [Security - Cloudflare Access](security.md#cloudflare-access-required-for-the-dashboard)
+for where to find the values and how to create the Access application.
 
-Set these only after creating a Cloudflare Access application for the dashboard. See [Security - Optional: Verify Cloudflare Access JWTs](security.md#optional-verify-cloudflare-access-jwts-in-the-worker) for why this is recommended, where to find the values, and how to redeploy from a local clone or GitHub Actions.
+`ALLOW_UNAUTHENTICATED_DASHBOARD="true"` skips the Access check and makes the
+dashboard public. It is a discouraged opt-out for local development only
+(`npx wrangler dev --var ALLOW_UNAUTHENTICATED_DASHBOARD:true`). Never set it on a
+deployed Worker.
+
+### Variables (via wrangler.toml)
+
+Optional, non-sensitive configuration stored in `wrangler.toml`.
+
+| Variable | Purpose | Default |
+|----------|---------|---------|
+| `APP_TITLE` | Custom dashboard title | `Setup Manager HUD` |
+| `LOGO_URL` | Custom logo URL | (not set) |
+
+```toml
+[vars]
+APP_TITLE = "Setup Manager HUD"
+```
 
 ### Local Development (.dev.vars)
 
@@ -164,6 +192,18 @@ WEBHOOK_TOKEN=local-test-token
 ```
 
 See `.dev.vars.example` for a template. This file is gitignored.
+
+Without Cloudflare Access values, the local dashboard returns `503` just like a
+deployed Worker. Because `wrangler.toml` declares `[secrets] required`,
+`wrangler dev` only loads `WEBHOOK_TOKEN` from `.dev.vars`. To view the
+dashboard locally, pass the discouraged opt-out on the command line:
+
+```bash
+npx wrangler dev --var ALLOW_UNAUTHENTICATED_DASHBOARD:true
+```
+
+`/webhook` still requires `WEBHOOK_TOKEN` in this mode. Never set
+`ALLOW_UNAUTHENTICATED_DASHBOARD` on a deployed Worker.
 
 ---
 
@@ -219,7 +259,13 @@ The Durable Object handles WebSocket connections. This is pre-configured and sho
 ```toml
 [assets]
 directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
 ```
+
+`run_worker_first = true` routes static asset requests through the Worker so
+the Cloudflare Access check and security headers apply to the dashboard HTML,
+JavaScript, and CSS too. The Worker serves files through the `ASSETS` binding.
 
 The starter copies the dashboard assets from `@motionbug/setupmanagerhud-core`
 into `public/` during `npm run build` or `npm run sync`. The `public/` folder is
@@ -228,6 +274,7 @@ gitignored because it is regenerated from the package.
 ### Environment Variables
 
 ```toml
+# Required for the dashboard unless set as Worker secrets instead.
 [vars]
 CF_ACCESS_AUD = "your-audience-tag"
 CF_ACCESS_TEAM_DOMAIN = "your-team.cloudflareaccess.com"
@@ -237,10 +284,13 @@ CF_ACCESS_TEAM_DOMAIN = "your-team.cloudflareaccess.com"
 
 ## Health Check
 
-Verify your configuration via the health endpoint:
+Verify your configuration via the health endpoint. `/api/health` is behind
+Cloudflare Access, so open it in a browser after logging in (a plain `curl`
+gets a `302` to the Access login page, or `503 Dashboard access is not
+configured` if the `CF_ACCESS_*` values are missing):
 
-```bash
-curl https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/api/health
+```text
+https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/api/health
 ```
 
 Response:
@@ -255,7 +305,9 @@ Response:
 }
 ```
 
-The endpoint returns **HTTP 200** when healthy and **HTTP 503** when degraded.
+The endpoint returns **HTTP 200** when healthy and **HTTP 503** with a JSON body
+when degraded. A plain-text `503 Dashboard access is not configured` is the
+Access check, not a storage problem.
 
 | Field | Healthy Value | Problem Value |
 |-------|--------------|---------------|

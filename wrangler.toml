@@ -4,8 +4,13 @@ compatibility_date = "2026-12-01"
 compatibility_flags = ["nodejs_compat"]
 
 # Static assets (synced from npm package)
+# run_worker_first sends every request, including the dashboard HTML/JS/CSS,
+# through the Worker so the Cloudflare Access check and security headers apply
+# before any asset is served. The Worker serves assets via the ASSETS binding.
 [assets]
 directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
 
 # Durable Objects for real-time WebSocket
 [[durable_objects.bindings]]
@@ -29,7 +34,22 @@ database_id = "setupmanagerhud-events"
 [secrets]
 required = ["WEBHOOK_TOKEN"]
 
-# Optional: Cloudflare Access protection
+# Cloudflare Access (required for the dashboard)
+# Since @motionbug/setupmanagerhud-core 2.0.0 the dashboard, /api/*, and /ws
+# return 503 "Dashboard access is not configured" until BOTH values are set:
+#   CF_ACCESS_AUD          Application Audience (AUD) Tag of your Access app
+#   CF_ACCESS_TEAM_DOMAIN  your-team.cloudflareaccess.com (no https://)
+# The Deploy Button prompts for both from .dev.vars.example (stored as Worker
+# secrets, so redeploys keep them). Manual deploys can run:
+#   npx wrangler secret put CF_ACCESS_AUD
+#   npx wrangler secret put CF_ACCESS_TEAM_DOMAIN
+# or uncomment [vars] below instead. Use one method per name, not both.
+# /webhook is not checked by Access in the Worker; give it an Access Bypass
+# policy. It is protected by WEBHOOK_TOKEN.
 # [vars]
 # CF_ACCESS_AUD = "your-audience-tag"
 # CF_ACCESS_TEAM_DOMAIN = "your-team.cloudflareaccess.com"
+#
+# Do NOT set ALLOW_UNAUTHENTICATED_DASHBOARD here. It disables the Access check
+# and makes the dashboard public. It is a discouraged opt-out for local
+# development only (put it in .dev.vars, never in a deployed Worker).

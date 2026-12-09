@@ -98,19 +98,33 @@ both forms for easier manual testing.
 
 ---
 
-## Cloudflare Access (Optional Dashboard Authentication)
+## Cloudflare Access (Required for the Dashboard)
 
-Cloudflare Access is optional. Enable it when you want only authorized users to view enrollment data in the dashboard. It sits at Cloudflare's edge - before dashboard requests reach your Worker.
+Cloudflare Access is **required** to view the dashboard. Starting with
+`@motionbug/setupmanagerhud-core` 2.0.0, the Worker refuses every dashboard,
+`/api/*`, and `/ws` request with `503 Dashboard access is not configured` until
+both `CF_ACCESS_AUD` and `CF_ACCESS_TEAM_DOMAIN` are set. Once they are set,
+each request must carry a valid Cloudflare Access JWT or the Worker returns
+`403`. Both responses keep the normal security headers, including CSP and HSTS.
+
+This is fail-closed by design: a fresh deployment never exposes enrollment data
+(serial numbers, computer names, user details) to anyone who guesses the Worker
+URL.
 
 ```
-User -> Cloudflare Access (optional login gate) -> Dashboard (Worker)
-Device -> POST /webhook (bypasses Access) -> Worker -> D1
+User   -> Cloudflare Access (login) -> Worker verifies Access JWT -> Dashboard
+Device -> POST /webhook (Access Bypass policy) -> Worker checks WEBHOOK_TOKEN -> D1
 ```
+
+`/webhook` is never checked for an Access JWT by the Worker. It must have an
+Access **Bypass** policy so Setup Manager devices can post events, and it is
+protected separately by `WEBHOOK_TOKEN`. Cloudflare Access does not replace
+`WEBHOOK_TOKEN`.
 
 > [!IMPORTANT]
 > **Choose your login method first.** One-time PIN is the fastest setup: Cloudflare emails a code to users allowed by your Access policy. You can also connect an existing identity provider such as GitHub, Google Workspace, Microsoft Entra ID, Okta, JumpCloud, SAML, or OIDC. The steps below use One-time PIN because it requires the least setup, but Setup Manager HUD works with any Cloudflare Access identity provider.
 
-### Quick Setup
+### 1. Create the Access application
 
 1. **Enable Zero Trust:** Go to [dash.cloudflare.com](https://dash.cloudflare.com), choose a team name, select Free plan
 2. **Choose a login method:** Go to **Zero Trust -> Integrations -> Identity providers**
@@ -128,25 +142,46 @@ Device -> POST /webhook (bypasses Access) -> Worker -> D1
    - Path: `/webhook`
    - **Position this ABOVE the Allow policy**
 
-### Optional: Verify Cloudflare Access JWTs in the Worker
+> [!TIP]
+> Your Worker hostname is `WORKER-NAME.YOUR-SUBDOMAIN.workers.dev`. You can find
+> your `workers.dev` subdomain under **Workers & Pages -> Overview** before you
+> deploy, so you can create the Access application first and paste the values
+> into the Deploy Button. Alternatively, open the deployed Worker and use
+> **Settings -> Domains & Routes -> workers.dev -> Enable Cloudflare Access**,
+> which creates the Access application for you and shows its AUD tag. Add the
+> `/webhook` Bypass policy to that application as well.
 
-If you enable Cloudflare Access, it protects the dashboard at the edge. JWT validation adds a second optional check inside the Worker: dashboard, API, and WebSocket requests must include a valid Cloudflare Access token before the Worker serves data. If the token is missing or invalid, the Worker returns `403` and keeps the normal security headers, including CSP and HSTS.
-
-This is useful for production because it makes the Worker reject dashboard traffic that did not come through your Access application. It does **not** apply to `/webhook`; that route must bypass Access so Setup Manager devices can post events, and it is protected separately by `WEBHOOK_TOKEN`.
-
-#### Find the Access values
-
-After creating the Access application:
+### 2. Find the Access values
 
 1. Open [Cloudflare Zero Trust](https://dash.cloudflare.com)
-2. Go to **Access -> Applications**
-3. Open your Setup Manager HUD application
-4. Copy the **Application Audience (AUD) Tag** for `CF_ACCESS_AUD`
-5. Find your team domain in **Settings -> Custom Pages** or your Zero Trust URL, for example `your-team.cloudflareaccess.com`
+2. Go to **Access -> Applications**, open your Setup Manager HUD application, and copy the **Application Audience (AUD) Tag**. This is `CF_ACCESS_AUD`.
+3. Go to **Settings -> Team name and domain** (or look at your Zero Trust login URL) and copy the team domain, for example `your-team.cloudflareaccess.com`. This is `CF_ACCESS_TEAM_DOMAIN`. Do not include `https://`.
 
-#### Update wrangler.toml
+### 3. Give the values to the Worker
 
-Add these values to `wrangler.toml`:
+Use **one** of these methods per value. A name cannot be both a secret and a
+`[vars]` entry; Wrangler rejects the deploy if it is.
+
+**Deploy Button (new deployments).** The setup page asks for `CF_ACCESS_AUD`
+and `CF_ACCESS_TEAM_DOMAIN` next to `WEBHOOK_TOKEN` (they are listed in
+`.dev.vars.example`). They are stored as Worker secrets, so later Git pushes and
+redeploys keep them.
+
+**Cloudflare dashboard (existing deployments, no code change).** Open the
+Worker -> **Settings -> Variables and Secrets -> Add**, choose type **Secret**,
+and add `CF_ACCESS_AUD` and `CF_ACCESS_TEAM_DOMAIN`. Secrets are not removed by
+later `wrangler deploy` runs. (Plain-text variables added in the dashboard
+*are* removed by the next `wrangler deploy`, so use the Secret type.)
+
+**Wrangler CLI:**
+
+```bash
+npx wrangler secret put CF_ACCESS_AUD
+npx wrangler secret put CF_ACCESS_TEAM_DOMAIN
+```
+
+**`wrangler.toml` `[vars]` (keeps the values in Git).** The values are not
+sensitive, so you can commit them instead:
 
 ```toml
 [vars]
@@ -154,57 +189,53 @@ CF_ACCESS_AUD = "paste-your-audience-tag-here"
 CF_ACCESS_TEAM_DOMAIN = "your-team.cloudflareaccess.com"
 ```
 
-#### Understand where this file lives
+If you used the Deploy Button, `wrangler.toml` lives in the GitHub repository
+Cloudflare created for you. Edit it there (or in a local clone), commit, and
+push; Cloudflare rebuilds and redeploys from that repository. If you deploy with
+the included GitHub Actions workflow instead, run **Actions -> Deploy to
+Cloudflare Workers -> Run workflow** after pushing.
 
-If you used the **Deploy to Cloudflare** button, Cloudflare created a copy of this project in your GitHub account and deployed from that repository. `wrangler.toml` is in that GitHub repository.
-
-You have two common ways to update it:
-
-**Option A: edit locally and deploy with Wrangler**
-
-```bash
-git clone https://github.com/YOUR-USERNAME/setupmanagerhud.git
-cd setupmanagerhud
-npm install
-npx wrangler login
-# edit wrangler.toml and add CF_ACCESS_AUD / CF_ACCESS_TEAM_DOMAIN
-npm run deploy
-```
-
-If you want your GitHub repo to keep this configuration too, commit and push the `wrangler.toml` change:
+### 4. Verify
 
 ```bash
-git add wrangler.toml
-git commit -m "Enable Cloudflare Access JWT validation"
-git push
+curl -i https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/api/health
 ```
 
-**Option B: edit in GitHub and deploy with GitHub Actions**
+- `302` redirect to `your-team.cloudflareaccess.com`: Access is protecting the dashboard. Open the URL in a browser and log in.
+- `503 Dashboard access is not configured`: the Worker does not have both `CF_ACCESS_*` values yet.
+- `403 Unauthorized: ...`: the request reached the Worker without a valid Access token, or the AUD/team domain do not match the Access application. See [Troubleshooting](troubleshooting.md#cloudflare-access-issues).
 
-1. Open your copied `setupmanagerhud` repository in GitHub
-2. Edit `wrangler.toml` and add the `[vars]` values
-3. Commit the change
-4. Make sure GitHub Actions are enabled for the repository
-5. Confirm the repository secrets exist:
-   - `CLOUDFLARE_API_TOKEN`
-   - `CLOUDFLARE_ACCOUNT_ID`
-6. Go to **Actions -> Deploy to Cloudflare Workers -> Run workflow**
-
-> [!TIP]
-> Deploying locally with `npm run deploy` updates Cloudflare immediately, but it does not update GitHub unless you also commit and push. Editing in GitHub keeps the repository as the source of truth, but the Worker is updated only after the deploy workflow runs.
+Also confirm the webhook still bypasses Access: the test `curl` in
+[Getting Started](getting-started.md#7-send-a-test-event) should return `200`
+(or `401` with a wrong token), never a `302` redirect.
 
 ### Route Summary
 
-When optional Cloudflare Access is enabled:
-
 | Route | Authentication | Who |
 |-------|---------------|-----|
-| `/` (dashboard) | Cloudflare Access | Authorized users only |
-| `/ws` (WebSocket) | Cloudflare Access | Authorized users only |
-| `/api/*` | Cloudflare Access | Authorized users only |
-| `/webhook` | Bypassed by Access, protected by `WEBHOOK_TOKEN` | Setup Manager devices only |
+| `/` (dashboard and static assets) | Cloudflare Access + Worker JWT check | Authorized users only |
+| `/ws` (WebSocket) | Cloudflare Access + Worker JWT check | Authorized users only |
+| `/api/*` (including `/api/health`) | Cloudflare Access + Worker JWT check | Authorized users only |
+| `/webhook` | Access Bypass policy, protected by `WEBHOOK_TOKEN` | Setup Manager devices only |
 
-Without Cloudflare Access, the dashboard routes are public to anyone who knows the Worker URL. `/webhook` still requires `WEBHOOK_TOKEN` either way.
+The starter sets `run_worker_first = true` in `wrangler.toml` so the dashboard
+HTML, JavaScript, and CSS also pass through the Worker's Access check instead of
+being served directly from static assets.
+
+### Opting out (discouraged, local development only)
+
+The core package honours `ALLOW_UNAUTHENTICATED_DASHBOARD="true"` to skip the
+Access check when the `CF_ACCESS_*` values are missing. **This makes the
+dashboard and API public.** Do not set it on a deployed Worker, in
+`wrangler.toml`, or in the Deploy Button. It exists for local development:
+
+```bash
+npx wrangler dev --var ALLOW_UNAUTHENTICATED_DASHBOARD:true
+```
+
+(`wrangler dev` only loads the secrets declared in `[secrets] required` from
+`.dev.vars`, so pass the opt-out with `--var` rather than putting it in
+`.dev.vars`.)
 
 ---
 

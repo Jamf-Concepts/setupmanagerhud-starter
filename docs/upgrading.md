@@ -14,6 +14,48 @@ There are three possible deployment routes:
 - GitHub Actions: push validates, then manually run the deploy workflow.
 - Wrangler: deploy directly from your Mac when Git deployment is not connected.
 
+## Upgrading to 2.0.0: Cloudflare Access Is Now Required
+
+> [!WARNING]
+> **Breaking change.** `@motionbug/setupmanagerhud-core` 2.0.0 locks the
+> dashboard behind Cloudflare Access by default. If your Worker does not have
+> both `CF_ACCESS_AUD` and `CF_ACCESS_TEAM_DOMAIN` configured, the dashboard,
+> `/api/*` (including `/api/health` and `/api/config`), and `/ws` return
+> **`503 Dashboard access is not configured`** immediately after the upgrade.
+
+Webhooks are not affected: `POST /webhook` keeps working with your existing
+`WEBHOOK_TOKEN`, so Setup Manager enrollments are still recorded while the
+dashboard is locked. Nothing in D1 changes and there are no new migrations.
+
+**Already using Cloudflare Access with `CF_ACCESS_AUD` and
+`CF_ACCESS_TEAM_DOMAIN` set?** Nothing else to do; upgrade normally.
+
+**Not using Access yet?** Set it up before or right after you upgrade:
+
+1. Create a Cloudflare Access application for your Worker hostname with an
+   Allow policy for your admins and a **Bypass** policy for `/webhook`
+   (positioned above the Allow policy).
+2. Copy the Application Audience (AUD) Tag and your team domain
+   (`your-team.cloudflareaccess.com`).
+3. Add them to the Worker as `CF_ACCESS_AUD` and `CF_ACCESS_TEAM_DOMAIN`, as
+   **Secret** type in **Settings -> Variables and Secrets**, with
+   `npx wrangler secret put`, or as `[vars]` in `wrangler.toml`.
+
+Full steps: [Security - Cloudflare Access](security.md#cloudflare-access-required-for-the-dashboard).
+
+Do not work around the `503` by setting `ALLOW_UNAUTHENTICATED_DASHBOARD`. That
+makes your enrollment data public and is intended only for local development.
+
+**Optional `wrangler.toml` update.** The starter now also sets
+`binding = "ASSETS"` and `run_worker_first = true` under `[assets]` so the
+dashboard HTML, JavaScript, and CSS also go through the Worker's Access check.
+Copy those two lines into your repository's `wrangler.toml` to match. Without
+them, the empty dashboard shell can load but all data requests still return
+`503` or `403`.
+
+`/api/config` and `/api/health` are behind Access too, so open the URLs in the
+sections below in a browser after logging in through Access.
+
 ## What You Need
 
 - The GitHub repository created for your dashboard deployment
@@ -67,16 +109,17 @@ git pull
 
 ## Check the Current Live Version
 
-Replace the URL with your dashboard URL:
+Open this URL in a browser after logging in through Cloudflare Access (replace
+it with your dashboard URL):
 
-```bash
-curl https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/api/config
+```text
+https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/api/config
 ```
 
 You may see something like:
 
 ```json
-{"version":"1.2.4","latestVersion":"1.2.5","updateAvailable":true}
+{"version":"1.2.5","latestVersion":"2.0.0","updateAvailable":true}
 ```
 
 That means the live Worker is running `1.2.4`, and `1.2.5` is available.
@@ -199,16 +242,16 @@ Cloudflare Workers -> Run workflow** to deploy after the validation passes.
 In Cloudflare, open your Worker and check the latest deployment. Confirm that it
 used the commit you just pushed.
 
-You can also check from Terminal:
+You can also open this URL in a browser after logging in through Access:
 
-```bash
-curl https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/api/config
+```text
+https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/api/config
 ```
 
 After a successful upgrade, `version` and `latestVersion` should match:
 
 ```json
-{"version":"1.2.5","latestVersion":"1.2.5","updateAvailable":false}
+{"version":"2.0.0","latestVersion":"2.0.0","updateAvailable":false}
 ```
 
 If your browser still shows the old version, hard refresh the dashboard page.
@@ -248,8 +291,8 @@ npx wrangler deploy
 
 Check the live version again:
 
-```bash
-curl https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/api/config
+```text
+https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/api/config
 ```
 
 ## Troubleshooting
@@ -291,8 +334,8 @@ deploying to the wrong Worker.
 
 Check health:
 
-```bash
-curl https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/api/health
+```text
+https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/api/health
 ```
 
 You want to see:

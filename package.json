@@ -11,7 +11,7 @@
     "upgrade": "npm update @motionbug/setupmanagerhud-core && npm run sync"
   },
   "dependencies": {
-    "@motionbug/setupmanagerhud-core": "^1.2.5"
+    "@motionbug/setupmanagerhud-core": "^2.0.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261207.1",
@@ -28,6 +28,12 @@
       },
       "WEBHOOK_TOKEN": {
         "description": "Required shared secret for Setup Manager webhook POSTs. Generate it with `openssl rand -hex 24`, paste it here, save it securely, and configure the exact same value in Setup Manager. Do not leave blank."
+      },
+      "CF_ACCESS_AUD": {
+        "description": "**Required for the dashboard.** Application Audience (AUD) Tag of the Cloudflare Access application that protects this Worker. Find it in Zero Trust → **Access → Applications** → your app → **Overview** (or **Basic information**). Until this and `CF_ACCESS_TEAM_DOMAIN` are set, the dashboard, `/api/*`, and `/ws` return `503 Dashboard access is not configured`. The Access app must also have a **Bypass** policy for the `/webhook` path so Setup Manager devices can post events (that route is protected by `WEBHOOK_TOKEN`). See [Security](https://github.com/Jamf-Concepts/setupmanagerhud-starter/blob/main/docs/security.md#cloudflare-access-required-for-the-dashboard)."
+      },
+      "CF_ACCESS_TEAM_DOMAIN": {
+        "description": "**Required for the dashboard.** Your Cloudflare Zero Trust team domain, without `https://`, for example `your-team.cloudflareaccess.com`. Find it in Zero Trust → **Settings** → **Team name and domain**. Until this and `CF_ACCESS_AUD` are set, the dashboard returns `503`. `/webhook` must stay on an Access **Bypass** policy and is protected by `WEBHOOK_TOKEN`."
       }
     }
   }
