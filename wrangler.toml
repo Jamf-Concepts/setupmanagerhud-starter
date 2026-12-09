@@ -25,9 +25,10 @@ database_id = "setupmanagerhud-events"
 
 # Webhook token authentication (required)
 # The Deploy Button prompts for this from .dev.vars.example.
-# Manual deploys can set it with: npx wrangler secret put WEBHOOK_TOKEN
-[secrets]
-required = ["WEBHOOK_TOKEN"]
+# Manual deploys must set it with: npx wrangler secret put WEBHOOK_TOKEN
+# Until it is set, /webhook returns 503 "Webhook authentication is not configured".
+# Do not add a [secrets] required block: it appears to stop the Deploy Button from
+# prompting for WEBHOOK_TOKEN.
 
 # Optional: Cloudflare Access protection
 # [vars]
