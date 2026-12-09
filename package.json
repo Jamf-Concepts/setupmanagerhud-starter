@@ -14,8 +14,8 @@
     "@motionbug/setupmanagerhud-core": "^1.2.5"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20241127.0",
-    "typescript": "^5.3.3",
+    "@cloudflare/workers-types": "^5.20261207.1",
+    "typescript": "7.0.2",
     "wrangler": "^4.0.0"
   },
   "engines": {
