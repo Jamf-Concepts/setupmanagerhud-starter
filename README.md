@@ -17,17 +17,36 @@ openssl rand -hex 24
 Save this token. You need the exact same value in Cloudflare and Setup Manager.
 Cloudflare hides Worker secrets after they are saved.
 
-### 2. Deploy To Cloudflare
+### 2. Create A Cloudflare Access Application
 
-When the Deploy Button opens Cloudflare, paste your generated token into the
-required `WEBHOOK_TOKEN` secret field. This is the shared token that Setup
-Manager must send with every webhook request.
+The dashboard is locked behind [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/)
+by default. Until `CF_ACCESS_AUD` and `CF_ACCESS_TEAM_DOMAIN` are set, the
+dashboard and `/api/*` return `503 Dashboard access is not configured`.
+
+In Cloudflare Zero Trust, create a self-hosted Access application for
+`WORKER-NAME.YOUR-SUBDOMAIN.workers.dev` with an **Allow** policy for your
+admins and a **Bypass** policy for `/webhook` (above the Allow policy). Copy its
+**Application Audience (AUD) Tag** and your team domain
+(`your-team.cloudflareaccess.com`). See
+[Security](docs/security.md#cloudflare-access-required-for-the-dashboard) for
+step-by-step instructions.
+
+### 3. Deploy To Cloudflare
+
+When the Deploy Button opens Cloudflare:
+
+- Paste your generated token into the required `WEBHOOK_TOKEN` secret field.
+  This is the shared token that Setup Manager must send with every webhook
+  request.
+- Paste the AUD tag into `CF_ACCESS_AUD` and the team domain into
+  `CF_ACCESS_TEAM_DOMAIN`.
 
 The template includes `.dev.vars.example` so Cloudflare's Deploy Button shows
-`WEBHOOK_TOKEN` during setup. `wrangler.toml` also declares this as a required
-secret, so manual deploys fail clearly if the token has not been configured.
+these fields during setup. `wrangler.toml` also declares `WEBHOOK_TOKEN` as a
+required secret, so manual deploys fail clearly if the token has not been
+configured.
 
-### 3. Save These Values
+### 4. Save These Values
 
 After Cloudflare deploys the Worker, save:
 
@@ -42,7 +61,7 @@ Dashboard URL: https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev
 Webhook URL:   https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/webhook
 ```
 
-Then check health:
+Then log in through Cloudflare Access and check health:
 
 ```text
 https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/api/health
@@ -50,14 +69,15 @@ https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/api/health
 
 The dashboard is ready when D1 and Durable Objects both show connected.
 
-### 4. Configure Setup Manager
+### 5. Configure Setup Manager
 
 Add the webhook URL and token to your Setup Manager configuration plist. See
 [Getting Started](docs/getting-started.md) for the full setup flow and
 [Security](docs/security.md) for the complete plist example.
 
-Cloudflare Access is optional. It protects people viewing the dashboard, but it
-does not replace the required `WEBHOOK_TOKEN` for Setup Manager webhooks.
+Cloudflare Access protects people viewing the dashboard, but it does not replace
+the required `WEBHOOK_TOKEN` for Setup Manager webhooks. `/webhook` bypasses
+Access and is protected only by `WEBHOOK_TOKEN`.
 
 ## Dashboard Views
 
@@ -66,6 +86,13 @@ noise enrollments that you want to hide from the main operational dashboard.
 Disabled rows stay stored in D1 and can be enabled again later.
 
 ## Upgrading
+
+> [!WARNING]
+> Core 2.0.0 requires Cloudflare Access for the dashboard. Existing deployments
+> that upgrade without `CF_ACCESS_AUD` and `CF_ACCESS_TEAM_DOMAIN` will see
+> `503 Dashboard access is not configured` until they configure Access.
+> Webhooks keep working. See
+> [Upgrading to 2.0.0](docs/upgrading.md#upgrading-to-200-cloudflare-access-is-now-required).
 
 When the dashboard shows that an update is available, update the Git repository
 created for your deployment and push the change so Cloudflare rebuilds it. See
@@ -78,6 +105,16 @@ npm install
 npm run sync
 npm run dev
 ```
+
+Without Access values, the local dashboard also returns `503`. To view it
+locally, use the discouraged opt-out on the command line only:
+
+```bash
+npx wrangler dev --var ALLOW_UNAUTHENTICATED_DASHBOARD:true
+```
+
+Never set `ALLOW_UNAUTHENTICATED_DASHBOARD` on a deployed Worker; it makes the
+dashboard public.
 
 ## Documentation
 

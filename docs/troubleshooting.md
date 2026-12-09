@@ -217,9 +217,9 @@ See [Configuration - D1 Database](configuration.md#d1-database-required) for set
 
 **Solution:**
 
-1. Open the health endpoint after authenticating through Cloudflare Access:
-   ```bash
-   curl https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/api/health
+1. Open the health endpoint in a browser after authenticating through Cloudflare Access:
+   ```text
+   https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/api/health
    ```
 
 2. Verify `"d1": "connected"`.
@@ -277,34 +277,72 @@ or migration is missing from the deployed Worker configuration.
 
 ## Cloudflare Access Issues
 
-### Dashboard redirects to login loop
+### Dashboard returns 503 "Dashboard access is not configured"
 
-**Problem:** Accessing the dashboard redirects to Cloudflare Access login, but after logging in, redirects back to login again.
+**Problem:** The dashboard, `/api/health`, or `/api/config` returns plain-text
+`503 Dashboard access is not configured. Set CF_ACCESS_AUD and CF_ACCESS_TEAM_DOMAIN.`
+This usually appears right after upgrading to core 2.0.0 or after a Deploy
+Button setup where the Access fields were left blank.
 
-**Cause:** JWT validation in the Worker is failing, possibly due to misconfigured `CF_ACCESS_AUD` or `CF_ACCESS_TEAM_DOMAIN`.
+**Cause:** Since `@motionbug/setupmanagerhud-core` 2.0.0, the dashboard is
+locked behind Cloudflare Access by default. The Worker refuses dashboard, API,
+and WebSocket requests until both `CF_ACCESS_AUD` and `CF_ACCESS_TEAM_DOMAIN`
+are set. Webhooks are not affected.
 
 **Solution:**
 
-1. Verify `wrangler.toml` has correct values:
-   ```toml
-   [vars]
-   CF_ACCESS_AUD = "your-audience-tag"
-   CF_ACCESS_TEAM_DOMAIN = "your-team.cloudflareaccess.com"
-   ```
+1. Create the Access application (Allow policy for admins, Bypass policy for
+   `/webhook`). See [Security - Cloudflare Access](security.md#cloudflare-access-required-for-the-dashboard).
+2. Add both values to the Worker, as **Secret** type in **Settings -> Variables
+   and Secrets**, with `npx wrangler secret put CF_ACCESS_AUD` and
+   `npx wrangler secret put CF_ACCESS_TEAM_DOMAIN`, or as `[vars]` in
+   `wrangler.toml` followed by a redeploy.
+3. Check the Worker logs: the Worker logs
+   `SECURITY: CF_ACCESS_AUD and CF_ACCESS_TEAM_DOMAIN are not set` while either
+   value is missing.
 
-2. Find your Audience tag:
+Do not set `ALLOW_UNAUTHENTICATED_DASHBOARD` to get past this error. It makes
+the dashboard public and is intended only for local development.
+
+---
+
+### Dashboard values disappear after a redeploy
+
+**Problem:** The dashboard worked, then returned `503` again after the next Git
+push or `wrangler deploy`.
+
+**Cause:** `CF_ACCESS_AUD` / `CF_ACCESS_TEAM_DOMAIN` were added in the
+Cloudflare dashboard as plain-text variables. `wrangler deploy` replaces
+plain-text variables with the `[vars]` in `wrangler.toml`.
+
+**Solution:** Re-add them as **Secret** type, or commit them as `[vars]` in
+`wrangler.toml`. Do not define the same name as both a secret and a var.
+
+---
+
+### Dashboard redirects to login loop
+
+**Problem:** Accessing the dashboard redirects to Cloudflare Access login, but after logging in, redirects back to login again (or the Worker returns `403 Unauthorized: ...`).
+
+**Cause:** JWT validation in the Worker is failing, usually because `CF_ACCESS_AUD` or `CF_ACCESS_TEAM_DOMAIN` does not match the Access application protecting this hostname.
+
+**Solution:**
+
+1. Find your Audience tag:
    - Zero Trust dashboard -> Access -> Applications
    - Click your application -> Overview tab
    - Copy the "Application Audience (AUD) Tag"
 
-3. Find your Team domain:
-   - Zero Trust dashboard -> Settings -> Custom Pages
-   - Your team domain is shown at the top
+2. Find your Team domain:
+   - Zero Trust dashboard -> Settings -> Team name and domain
+   - Use the bare hostname, for example `your-team.cloudflareaccess.com`, without `https://`
 
-4. Redeploy after updating:
-   ```bash
-   npm run deploy
-   ```
+3. Update the Worker secret (`npx wrangler secret put CF_ACCESS_AUD`) or the
+   `[vars]` in `wrangler.toml` and redeploy.
+
+4. `403 Unauthorized: invalid audience` means the AUD tag is wrong;
+   `invalid issuer` means the team domain is wrong; `missing Access token` means
+   the request did not pass through an Access application for this hostname.
 
 5. If you test with `curl`, expect unauthenticated dashboard/API requests to return `302` from Cloudflare Access or `403` from the Worker. A `403` response should still include the standard security headers.
 
@@ -314,24 +352,21 @@ or migration is missing from the deployed Worker configuration.
 
 **Problem:** Dashboard loads without prompting for Cloudflare Access login.
 
-**Cause:** Cloudflare Access is optional. If you expected a login prompt, the Access application is not configured, or `CF_ACCESS_*` variables are not set for Worker-side JWT validation.
+**Cause:** With core 2.0.0 or newer this should only happen if
+`ALLOW_UNAUTHENTICATED_DASHBOARD` is set to `"true"` on the Worker, or if you are
+still running core 1.x, where Access was optional.
 
 **Solution:**
 
-1. Verify Access application exists:
-   - Zero Trust dashboard -> Access -> Applications
-   - Should see your application listed
-
-2. Verify `wrangler.toml` has both variables set (not empty):
-   ```toml
-   [vars]
-   CF_ACCESS_AUD = "..."  # Not empty
-   CF_ACCESS_TEAM_DOMAIN = "..."  # Not empty
+1. Remove `ALLOW_UNAUTHENTICATED_DASHBOARD` from the Worker's variables and
+   from `wrangler.toml`.
+2. Check the installed core version:
+   ```bash
+   node -p "require('./package-lock.json').packages['node_modules/@motionbug/setupmanagerhud-core']?.version"
    ```
-
-3. Redeploy if variables were missing
-
-See [Security - Cloudflare Access](security.md#cloudflare-access-optional-dashboard-authentication) for complete setup.
+   Upgrade to 2.0.0 or newer if it prints 1.x. See [Upgrading](upgrading.md).
+3. Configure Cloudflare Access as described in
+   [Security - Cloudflare Access](security.md#cloudflare-access-required-for-the-dashboard).
 
 ---
 

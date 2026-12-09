@@ -12,7 +12,7 @@ Deploy Button or maintaining a deployed dashboard repository.
 | New deployment | [Getting Started](getting-started.md) |
 | Configure storage, secrets, or Worker bindings | [Configuration](configuration.md) |
 | Configure Setup Manager, webhook tokens, or dashboard protection | [Security](security.md) |
-| Hide test or demo enrollments from the Active dashboard | [Getting Started - Managing test enrollments](getting-started.md#7-manage-test-enrollments) |
+| Hide test or demo enrollments from the Active dashboard | [Getting Started - Managing test enrollments](getting-started.md#8-manage-test-enrollments) |
 | Upgrade an existing dashboard | [Upgrading](upgrading.md) |
 | Fix webhook, D1, Durable Object, WebSocket, or Access errors | [Troubleshooting](troubleshooting.md) |
 

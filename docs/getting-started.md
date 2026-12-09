@@ -6,14 +6,19 @@ the Cloudflare Deploy Button.
 Setup Manager HUD has two separate security layers:
 
 - `WEBHOOK_TOKEN` is required. Setup Manager uses it when posting webhook events.
-- Cloudflare Access is optional. It protects people viewing the dashboard.
+- Cloudflare Access is required to view the dashboard. Until `CF_ACCESS_AUD`
+  and `CF_ACCESS_TEAM_DOMAIN` are set, the dashboard and `/api/*` return
+  `503 Dashboard access is not configured`.
 
-Cloudflare Access does not replace `WEBHOOK_TOKEN`.
+Cloudflare Access does not replace `WEBHOOK_TOKEN`, and `WEBHOOK_TOKEN` does not
+replace Cloudflare Access. `/webhook` bypasses Access and is protected only by
+`WEBHOOK_TOKEN`.
 
 ## What You Need
 
 - A Cloudflare account
 - A GitHub account that can create the dashboard repository
+- Cloudflare Zero Trust enabled on the account (the Free plan is enough)
 - Setup Manager ready to receive a webhook configuration
 - A Mac with Terminal for generating the token and running test commands
 
@@ -28,7 +33,32 @@ openssl rand -hex 24
 Save the value somewhere secure before continuing. You will paste the same
 token into Cloudflare and into your Setup Manager webhook plist.
 
-## 2. Deploy To Cloudflare
+## 2. Prepare Cloudflare Access
+
+Create the Access application before you deploy so you can paste its values
+into the Deploy Button. Your Worker hostname will be
+`WORKER-NAME.YOUR-SUBDOMAIN.workers.dev`; your `workers.dev` subdomain is shown
+under **Workers & Pages -> Overview**.
+
+Follow [Security - Create the Access application](security.md#1-create-the-access-application):
+
+- An **Allow** policy for the admins who may view the dashboard
+- A **Bypass** policy for the `/webhook` path, positioned above the Allow
+  policy, so Setup Manager devices can post events
+
+Then copy:
+
+| Value | Where to find it |
+|-------|------------------|
+| `CF_ACCESS_AUD` | Zero Trust -> **Access -> Applications** -> your app -> **Application Audience (AUD) Tag** |
+| `CF_ACCESS_TEAM_DOMAIN` | Zero Trust -> **Settings -> Team name and domain**, for example `your-team.cloudflareaccess.com` (no `https://`) |
+
+If you prefer to deploy first, you can instead enable Access from the deployed
+Worker (**Settings -> Domains & Routes -> workers.dev -> Enable Cloudflare
+Access**) and then add both values as Worker secrets. The dashboard returns
+`503` until you do.
+
+## 3. Deploy To Cloudflare
 
 Open the Deploy Button from the main README:
 
@@ -41,12 +71,17 @@ During the Cloudflare setup flow:
 3. Let Cloudflare create or connect the dashboard repository.
 4. Choose the Worker name you want to use.
 5. Paste your generated token into the required `WEBHOOK_TOKEN` field.
-6. Start the deployment.
+6. Paste the AUD tag into `CF_ACCESS_AUD` and the team domain into
+   `CF_ACCESS_TEAM_DOMAIN`.
+7. Start the deployment.
 
 The Deploy Button uses `.dev.vars.example` so Cloudflare knows to ask for
-`WEBHOOK_TOKEN`. Do not leave this value blank.
+`WEBHOOK_TOKEN`, `CF_ACCESS_AUD`, and `CF_ACCESS_TEAM_DOMAIN`. Do not leave
+`WEBHOOK_TOKEN` blank. If you leave the Access values blank, the dashboard stays
+locked with `503` until you add them in the Worker's **Settings -> Variables
+and Secrets** (type **Secret**).
 
-## 3. Save The Dashboard Values
+## 4. Save The Dashboard Values
 
 After Cloudflare finishes deploying, save these values:
 
@@ -59,13 +94,17 @@ After Cloudflare finishes deploying, save these values:
 Use the Worker URL Cloudflare gives you. Your Worker name may not be
 `setupmanagerhud`.
 
-## 4. Check Health
+## 5. Check Health
 
-Open the health endpoint in a browser or run:
+Open the health endpoint in a browser. Cloudflare Access asks you to log in
+first:
 
-```bash
-curl https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/api/health
+```text
+https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/api/health
 ```
+
+If you see `Dashboard access is not configured`, the Worker does not have both
+`CF_ACCESS_AUD` and `CF_ACCESS_TEAM_DOMAIN` yet; see step 2.
 
 Healthy storage looks like this:
 
@@ -76,7 +115,7 @@ Healthy storage looks like this:
 If D1 or Durable Objects are not connected, see
 [Troubleshooting](troubleshooting.md#dashboard-shows-a-storage-warning).
 
-## 5. Configure Setup Manager
+## 6. Configure Setup Manager
 
 Add the webhook URL and token to each webhook in your Setup Manager
 configuration plist:
@@ -104,7 +143,7 @@ configuration plist:
 The `token` value must exactly match the `WEBHOOK_TOKEN` value saved in
 Cloudflare.
 
-## 6. Send A Test Event
+## 7. Send A Test Event
 
 Before relying on live Setup Manager enrollments, send one test event:
 
@@ -118,6 +157,8 @@ curl -X POST https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/webhook \
 - `200 OK` means the token matched and the Worker accepted the event.
 - `401 Unauthorized` means the token is missing or does not match.
 - `503 Service Unavailable` usually means D1 is missing, unbound, or not migrated.
+- `302 Found` to `cloudflareaccess.com` means the Access application is missing
+  the `/webhook` Bypass policy.
 
 Setup Manager sends the token as a raw `Authorization: <token>` header. The
 curl example uses `Authorization: Bearer <token>` because the Worker accepts
@@ -189,7 +230,7 @@ WEBHOOK_TOKEN=your-token-here \
 scripts/send-test-events.sh
 ```
 
-## 7. Manage Test Enrollments
+## 8. Manage Test Enrollments
 
 The dashboard has two record views:
 
@@ -204,13 +245,11 @@ history and can be enabled again from the Disabled view.
 Disabled rows are hidden from the Active record list. Aggregate dashboard
 totals may still include stored history.
 
-## 8. Optional: Protect Dashboard Viewing
+## 9. Verify Dashboard Protection
 
-The dashboard can be public or protected with Cloudflare Access.
+Open the dashboard URL in a private browser window. You should be sent to the
+Cloudflare Access login page, not straight to the dashboard. After logging in
+with an allowed identity, the dashboard loads.
 
-Cloudflare Access protects humans opening the dashboard, API, and WebSocket.
-Setup Manager devices still post to `/webhook`, and that route must continue to
-use `WEBHOOK_TOKEN`.
-
-See [Security](security.md#cloudflare-access-optional-dashboard-authentication)
-for the Cloudflare Access setup steps.
+See [Security - Cloudflare Access](security.md#cloudflare-access-required-for-the-dashboard)
+for the full Access setup, the route summary, and troubleshooting tips.
